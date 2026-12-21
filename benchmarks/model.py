@@ -1,3 +1,5 @@
+import inspect
+
 import numpy as np
 from empymod import model
 from copy import deepcopy as dc
@@ -26,6 +28,12 @@ class Bipole:
     reason.
 
     """
+    def setup(self):
+        # Not in early versions; the first ones had no `srcpts`/`recpts`.
+        if not hasattr(model, 'bipole') or (
+                'srcpts' not in inspect.signature(model.bipole).parameters):
+            raise NotImplementedError('no bipole')
+
     def time_frequency(self):
         model.bipole(
                 src=[[-50, 0], [0, 30],
@@ -176,6 +184,9 @@ class Analytical:
     param_names = ['solution', ]
 
     def setup(self, solution):
+        if not hasattr(model, 'analytical'):  # Not in early versions
+            raise NotImplementedError('no analytical')
+
         if solution == 'dfs':
             signal = 0
         else:

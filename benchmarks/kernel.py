@@ -50,7 +50,10 @@ class Kernel:
             else:
                 freq = np.logspace(-2, 2, 100)
                 off = np.arange(1, 101)*200.
-                base = filters.key_201_2009().base
+                if hasattr(filters, 'Hankel'):  # v2.3 on (libdlf)
+                    base = filters.Hankel().key_201_2009.base
+                else:
+                    base = filters.key_201_2009().base
 
             # Define survey
             lsrc = 1
@@ -68,7 +71,7 @@ class Kernel:
                 use_ne_eval = False
 
             # Define model
-            depth = np.array([-np.infty, 0, 300, 2000, 2100])
+            depth = np.array([-np.inf, 0, 300, 2000, 2100])
             res = np.array([2e14, .3, 1, 50, 1])
             aniso = np.ones(res.shape)
             epermH = np.ones(res.shape)
