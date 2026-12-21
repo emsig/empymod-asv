@@ -1,5 +1,7 @@
+import inspect
+
 import numpy as np
-from empymod import model, transform, kernel, utils
+from empymod import model, transform, kernel, utils, filters
 from scipy.constants import mu_0       # Magn. permeability of free space [H/m]
 from scipy.constants import epsilon_0  # Elec. permittivity of free space [F/m]
 
@@ -10,6 +12,44 @@ try:
     VERSION2 = True
 except ImportError:
     VERSION2 = False
+
+# Fourier DLF filter name: from v2.3 on (libdlf) 'key_201_2012'.
+if hasattr(filters, 'Fourier'):
+    FOURIER201 = 'key_201_2012'
+else:
+    FOURIER201 = 'key_201_CosSin_2012'
+
+# `check_time` got `new` in v2.6 (old signature deprecated).
+CHECK_TIME_NEW = 'new' in inspect.signature(utils.check_time).parameters
+
+# Signature of `transform.dlf`, which changed several times; it was factored
+# out of `fft` on 3f5f0fc (25/04/2018; bef. v1.5.2), first for Fourier only.
+if hasattr(transform, 'dlf'):
+    _dlfpars = inspect.signature(transform.dlf).parameters
+    if 'pts_per_dec' in _dlfpars:  # 9bed72b onwards (29/04/2018)
+        DLF_SIGNATURE = 'pts_per_dec'
+    elif 'lagged' in _dlfpars:     # 64eec6a - 9bed72b
+        DLF_SIGNATURE = 'lagged'
+    elif 'use_spline' in _dlfpars:  # 1509182 - 64eec6a
+        DLF_SIGNATURE = 'targ'
+    else:                          # 3f5f0fc: only for the Fourier DLF
+        DLF_SIGNATURE = None
+else:
+    DLF_SIGNATURE = None
+
+
+def skip_unless(condition, reason):
+    """Per-benchmark setup: skip the benchmark unless `condition`.
+
+    Assign it as `setup`-attribute to a benchmark method; asv runs it after
+    the class setup, and marks the benchmark as skipped (not failed) if it
+    raises NotImplementedError. For features that did not yet exist.
+
+    """
+    def setup(*args):
+        if not (condition(*args) if callable(condition) else condition):
+            raise NotImplementedError(reason)
+    return setup
 
 
 class Hankel:
@@ -62,7 +102,7 @@ class Hankel:
             use_ne_eval = False
 
         # Define model
-        depth = np.array([-np.infty, 0, 300, 2000, 2100])
+        depth = np.array([-np.inf, 0, 300, 2000, 2100])
         res = np.array([2e14, .3, 1, 50, 1])
         aniso = np.ones(res.shape)
         epermH = np.ones(res.shape)
@@ -127,7 +167,12 @@ class Hankel:
             dlfargname = 'fhtarg'
             qweargname = 'qweargs'
             quadargname = 'quadargs'
-            htarg1 = ['key_201_2009', 0]
+            if new_version:
+                htarg1 = ['key_201_2009', 0]
+            else:
+                # Standard DLF before 9bed72b: no `pts_per_dec`, no spline (0
+                # was changed to 1, which made it a splined DLF).
+                htarg1 = ['key_201_2009', None]
             htarg2 = ['key_201_2009', 10]
             name = 'fht'
 
@@ -257,6 +302,10 @@ class Hankel:
         else:
             transform.hquad(**self.quadargs, **self.hankel)
 
+    # QUAD only since 6104614e (before v1.3.0).
+    time_hquad.setup = skip_unless(
+            VERSION2 or hasattr(transform, 'hquad'), 'no hquad')
+
 
 class Dlf:
     """Timing for empymod.transform.dlf.
@@ -281,6 +330,10 @@ class Dlf:
     def setup_cache(self):
         """setup_cache is not parametrized, so we do it manually. """
 
+        # No DLF for the Hankel transform before 1509182.
+        if DLF_SIGNATURE is None:
+            return None
+
         data = {}
         for size in self.params[0]:  # size
 
@@ -296,7 +349,7 @@ class Dlf:
             freq = np.array([1])
             src = [0, 0, 250]
             rec = [x, np.zeros(x.shape), 300]
-            depth = np.array([-np.infty, 0, 300, 2000, 2100])
+            depth = np.array([-np.inf, 0, 300, 2000, 2100])
             res = np.array([2e14, .3, 1, 50, 1])
             ab = 11
             xdirect = False
@@ -312,7 +365,8 @@ class Dlf:
             depth, res, aniso, epermH, epermV, mpermH, mpermV, _ = model
             frequency = utils.check_frequency(freq, res, aniso, epermH, epermV,
                                               mpermH, mpermV, verb)
-            freq, etaH, etaV, zetaH, zetaV = frequency
+            # 974cf12-83a8c6f (Sep 2019) returned also `sval`.
+            freq, etaH, etaV, zetaH, zetaV = frequency[:5]
             ab, msrc, mrec = utils.check_ab(ab, verb)
             src, nsrc = utils.check_dipole(src, 'src', verb)
             rec, nrec = utils.check_dipole(rec, 'rec', verb)
@@ -331,7 +385,16 @@ class Dlf:
                     pts_per_dec = 10
 
                 # Compute kernels for dlf
-                if VERSION2:
+                if DLF_SIGNATURE != 'pts_per_dec':
+                    # Before 9bed72b: lagged and splined from `use_spline`
+                    # and `pts_per_dec` (None or > 0).
+                    fhtarg = filters.key_201_2009()
+                    if htype == 'Standard':
+                        lambd = fhtarg.base/off[:, None]
+                    else:
+                        lambd, _ = transform.get_spline_values(
+                            fhtarg, off, 10 if htype == 'Splined' else None)
+                elif VERSION2:
                     # HT arguments
                     _, fhtarg = utils.check_hankel(
                             'dlf',
@@ -360,27 +423,34 @@ class Dlf:
 
                 factAng = kernel.angle_factor(angle, ab, msrc, mrec)
 
-                # Signature changed at commit a15af07 (20/05/2018; before
-                # v1.6.2)
-                try:
-                    dlf = {'signal': PJ, 'points': lambd, 'out_pts': off,
-                           'ab': ab}
-                    if VERSION2:
-                        dlf['ang_fact'] = factAng
-                        dlf['filt'] = fhtarg['dlf']
-                        dlf['pts_per_dec'] = fhtarg['pts_per_dec']
-                    else:
-                        dlf['factAng'] = factAng
-                        dlf['filt'] = fhtarg[0]
-                        dlf['pts_per_dec'] = fhtarg[1]
-                    transform.dlf(**dlf)
-                except VariableCatch:
-                    dlf = {'signal': PJ, 'points': lambd, 'out_pts': off,
-                           'targ': fhtarg, 'factAng': factAng}
+                dlf = {'signal': PJ, 'points': lambd, 'out_pts': off,
+                       'ab': ab}
+                if VERSION2:
+                    dlf['ang_fact'] = factAng
+                    dlf['filt'] = fhtarg['dlf']
+                    dlf['pts_per_dec'] = fhtarg['pts_per_dec']
+                elif DLF_SIGNATURE == 'pts_per_dec':
+                    dlf['factAng'] = factAng
+                    dlf['filt'] = fhtarg[0]
+                    dlf['pts_per_dec'] = fhtarg[1]
+                elif DLF_SIGNATURE == 'lagged':
+                    dlf['factAng'] = factAng
+                    dlf['filt'] = fhtarg
+                    dlf['lagged'] = htype == 'Lagged'
+                    dlf['splined'] = htype == 'Splined'
+                else:  # 'targ'
+                    dlf['factAng'] = factAng
+                    dlf['targ'] = (fhtarg, 10 if htype == 'Splined' else None)
+                    dlf['use_spline'] = htype != 'Standard'
 
                 data[size][htype] = dlf
 
         return data
+
+    def setup(self, *args):
+        # (asv does not pass the cache if `setup_cache` returned None.)
+        if DLF_SIGNATURE is None:
+            raise NotImplementedError('no DLF for the Hankel transform')
 
     def time_dlf(self, data, size, htype):
         transform.dlf(**data[size][htype])
@@ -438,7 +508,7 @@ class Fourier:
                 use_ne_eval = False
 
             # Define model
-            depth = np.array([-np.infty, 0, 300, 2000, 2100])
+            depth = np.array([-np.inf, 0, 300, 2000, 2100])
             res = np.array([2e14, .3, 1, 50, 1])
             aniso = np.ones(res.shape)
             epermH = np.ones(res.shape)
@@ -467,10 +537,28 @@ class Fourier:
                     except VariableCatch:
                         ht, htarg = utils.check_hankel('fht', None, ab, verb)
 
+            # Before v1.1.0, `check_time` knew the Fourier DLF as 'sin'/'cos'
+            # and QWE as 'qwe' only (not by the function names 'fft'/'fqwe').
+            old_ftnames = False
+            if not VERSION2:
+                try:
+                    utils.check_time(freqtime, signal, 'fft', None, 0)
+                except ValueError:
+                    old_ftnames = True
+
             # Get frequency-domain stuff for time-domain computation
             def get_args(freqtime, ft, ftarg):
-                time, freq, ft, ftarg = utils.check_time(
-                        freqtime, signal, ft, ftarg, verb)
+                if old_ftnames:
+                    ft = {'fft': 'sin', 'fqwe': 'qwe'}.get(ft, ft)
+                if CHECK_TIME_NEW:
+                    time, freq, ft, ftarg, _ = utils.check_time(
+                            freqtime, signal, ft, ftarg, verb, new=True)
+                else:
+                    out = utils.check_time(freqtime, signal, ft, ftarg, verb)
+                    if len(out) == 5:  # First commits returned also signal.
+                        time, _, freq, ft, ftarg = out
+                    else:
+                        time, freq, ft, ftarg = out
 
                 # Compute eta, zeta
                 etaH = 1/res + np.outer(2j*np.pi*freq, epermH*epsilon_0)
@@ -484,12 +572,17 @@ class Fourier:
                 inp = (ab, off, angle, zsrc, zrec, lsrc, lrec, depth, freq,
                        etaH, etaV, zetaH, zetaV, False, False, ht, htarg,
                        msrc, mrec, loop_freq, loop_off)
+                # Before c73d6647 (bef. v1.1.0) also x- and y-coordinates.
+                i = 17
+                if 'xco' in inspect.signature(model.fem).parameters:
+                    inp = (ab, off*np.cos(angle), off*np.sin(angle), *inp[1:])
+                    i += 2
                 try:
                     if not VERSION2:
-                        inp = (*inp[:17], use_ne_eval, *inp[17:])
+                        inp = (*inp[:i], use_ne_eval, *inp[i:])
                     out = model.fem(*inp)
                 except VariableCatch:
-                    out = model.fem(*inp[:17], True, *inp[17:])
+                    out = model.fem(*inp[:i], True, *inp[i:])
 
                 # `model.fem` returned in the beginning only fEM;
                 # then (fEM, kcount) and finally (fEM, kcount, conv).
@@ -532,32 +625,32 @@ class Fourier:
             else:
                 try:
                     test = utils.check_time(freqtime, signal, 'sin',
-                                            ['key_201_CosSin_2012', 'test'], 0)
+                                            [FOURIER201, 'test'], 0)
                     old_case = test[3][1] is None
                 except VariableCatch:
                     old_case = True
 
             # Get fourier_dlf arguments
             if old_case and not VERSION2:
-                tdat['dlf_st'] = ()  # Standard was not possible in old case
+                tdat['dlf_st'] = ()  # Standard was not possible; skipped
                 tdat['dlf_la'] = get_args(freqtime, name_ffht, None)
             elif VERSION2:
                 tdat['dlf_st'] = get_args(
                         freqtime, 'dlf',
-                        {'dlf': 'key_201_CosSin_2012', 'pts_per_dec': 0})
+                        {'dlf': FOURIER201, 'pts_per_dec': 0})
                 tdat['dlf_la'] = get_args(
                         freqtime, 'dlf',
-                        {'dlf': 'key_201_CosSin_2012', 'pts_per_dec': -1})
+                        {'dlf': FOURIER201, 'pts_per_dec': -1})
             else:
                 tdat['dlf_st'] = get_args(
-                        freqtime, name_ffht, ['key_201_CosSin_2012', 0])
+                        freqtime, name_ffht, [FOURIER201, 0])
                 tdat['dlf_la'] = get_args(
-                        freqtime, name_ffht, ['key_201_CosSin_2012', -1])
+                        freqtime, name_ffht, [FOURIER201, -1])
 
             if VERSION2:
                 tdat['dlf_sp'] = get_args(
                         freqtime, 'dlf',
-                        {'dlf': 'key_201_CosSin_2012', 'pts_per_dec': 10})
+                        {'dlf': FOURIER201, 'pts_per_dec': 10})
 
                 # Get fourier_qwe arguments
                 tdat['qwe'] = get_args(freqtime, 'qwe', {'pts_per_dec': 10})
@@ -570,19 +663,23 @@ class Fourier:
 
             else:
                 tdat['dlf_sp'] = get_args(
-                        freqtime, name_ffht, ['key_201_CosSin_2012', 10])
+                        freqtime, name_ffht, [FOURIER201, 10])
 
                 # Get fourier_qwe arguments
                 tdat['qwe'] = get_args(freqtime, 'fqwe', ['', '', '', '', 10])
 
-                # Get fourier_fftlog arguments
-                tdat['fftlog'] = get_args(freqtime, 'fftlog', None)
+                # Get fourier_fftlog arguments; the first versions needed the
+                # external package `fftlog` (not installed): skipped.
+                try:
+                    tdat['fftlog'] = get_args(freqtime, 'fftlog', None)
+                except VariableCatch:
+                    tdat['fftlog'] = ()
 
                 # Get fourier_fft arguments
                 if fft_and_ffht:
                     tdat['fft'] = get_args(freqtime, 'fft', None)
                 else:
-                    tdat['fft'] = ()  # Will fail
+                    tdat['fft'] = ()  # Skipped
 
             data[size] = tdat
 
@@ -594,6 +691,11 @@ class Fourier:
     def time_dlf_standard(self, data, size):
         data[size]['fourier_dlf'](*data[size]['dlf_st'])
 
+    # Standard (not lagged) Fourier DLF not possible in early versions.
+    time_dlf_standard.setup = skip_unless(
+            lambda data, size: len(data[size]['dlf_st']) > 0,
+            'no standard Fourier DLF')
+
     def time_dlf_splined(self, data, size):
         data[size]['fourier_dlf'](*data[size]['dlf_sp'])
 
@@ -603,5 +705,13 @@ class Fourier:
     def time_fftlog(self, data, size):
         data[size]['fourier_fftlog'](*data[size]['fftlog'])
 
+    time_fftlog.setup = skip_unless(
+            lambda data, size: len(data[size]['fftlog']) > 0,
+            'needs the external package fftlog')
+
     def time_fft(self, data, size):
         data[size]['fourier_fft'](*data[size]['fft'])
+
+    # FFT only since d9105a9 (17/03/2017; bef. v1.3.0; `fft` -> `ffht`).
+    time_fft.setup = skip_unless(
+            lambda data, size: len(data[size]['fft']) > 0, 'no FFT')

@@ -14,6 +14,19 @@
     // Branches.
     "branches": ["main", ],
 
+    // Build a wheel of the project only; asv's default puts also the
+    // dependency wheels into the build cache and then fails on "multiple
+    // wheels".
+    "build_command": [
+        "python -m pip wheel --no-deps -w {build_cache_dir} {build_dir}",
+    ],
+
+    // Install without dependencies, they come from conda-forge (matrix);
+    // else pip could change NumPy & co. of an environment.
+    "install_command": [
+        "in-dir={env_dir} python -m pip install {wheel_file} --force-reinstall --no-deps",
+    ],
+
     // Tool to use to create environments.
     "environment_type": "conda",
     "conda_channels": ["conda-forge", ],
@@ -21,8 +34,58 @@
     // Base URL to show a commit for the project.
     "show_commit_url": "https://github.com/emsig/empymod/commit/",
 
-    // Python version(s).
-    "pythons": ["3.8", ],
+    // Three environments, as old versions of empymod do not run with new
+    // NumPy versions; select one with `-E conda:<python>` (see README):
+    //
+    // - 3.8:  NumPy 1.17, for the oldest commits (NumPy >= 1.18 fails on
+    //         float `num` in `logspace`, >= 1.24 on ragged arrays).
+    //         On macOS from osx-64 (Rosetta): conda-forge has no osx-arm64
+    //         builds that old. libcxx 14 for the old llvmlite. SciPy 1.7.0
+    //         and numba 0.53.1, as tested.
+    // - 3.12: NumPy 1.26 (the last NumPy 1), from v2.0.3; SciPy 1.13 and
+    //         numba 0.60 of that time, as tested (pinned, else conda takes
+    //         the latest that still support NumPy 1.26).
+    // - 3.14: Latest versions, from v2.3.2 (NumPy 2).
+    //
+    // Dependencies are listed explicitly, as the project is installed with
+    // `--no-deps`.
+    "pythons": ["3.8", "3.12", "3.14", ],
+    "matrix": {
+        "req": {
+            "numpy": ["1.17", "1.26", ""],
+            "scipy": ["1.7.0", "1.13", ""],
+            "numba": ["0.53.1", "0.60", ""],
+            "libdlf": "",
+            "scooby": "",
+            "numexpr": ["", null],
+            "libcxx": ["14", null],
+        },
+        "env": {
+            "CONDA_SUBDIR": ["osx-64", null],
+        },
+    },
+    "exclude": [
+        // NumPy, SciPy, and numba per Python version.
+        {"python": "3.8", "req": {"numpy": "(?!1\\.17$).*"}},
+        {"python": "3.12", "req": {"numpy": "(?!1\\.26$).*"}},
+        {"python": "3.14", "req": {"numpy": ".+"}},
+        {"python": "3.8", "req": {"scipy": "(?!1\\.7\\.0$).*"}},
+        {"python": "3.12", "req": {"scipy": "(?!1\\.13$).*"}},
+        {"python": "3.14", "req": {"scipy": ".+"}},
+        {"python": "3.8", "req": {"numba": "(?!0\\.53\\.1$).*"}},
+        {"python": "3.12", "req": {"numba": "(?!0\\.60$).*"}},
+        {"python": "3.14", "req": {"numba": ".+"}},
+        // numexpr and libcxx only for 3.8.
+        {"python": "3.8", "req": {"numexpr": null}},
+        {"python": "3.8", "req": {"libcxx": null}},
+        {"python": "(?!3\\.8$).*", "req": {"numexpr": ".*"}},
+        {"python": "(?!3\\.8$).*", "req": {"libcxx": ".*"}},
+        // osx-64 only for 3.8 on macOS.
+        {"sys_platform": "darwin", "python": "3.8",
+         "env": {"CONDA_SUBDIR": null}},
+        {"sys_platform": "(?!darwin$).*", "env": {"CONDA_SUBDIR": ".*"}},
+        {"python": "(?!3\\.8$).*", "env": {"CONDA_SUBDIR": ".*"}},
+    ],
 
     // Directory to store raw benchmark results.
     "results_dir": "../empymod-bench/results",
