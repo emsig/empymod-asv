@@ -34,57 +34,52 @@
     // Base URL to show a commit for the project.
     "show_commit_url": "https://github.com/emsig/empymod/commit/",
 
-    // Three environments, as old versions of empymod do not run with new
-    // NumPy versions; select one with `-E conda:<python>` (see README):
+    // Two environments, as old versions of empymod do not run with NumPy 2;
+    // select one with `-E conda:<python>` (see README):
     //
-    // - 3.8:  NumPy 1.17, for the oldest commits (NumPy >= 1.18 fails on
-    //         float `num` in `logspace`, >= 1.24 on ragged arrays).
-    //         On macOS from osx-64 (Rosetta): conda-forge has no osx-arm64
-    //         builds that old. libcxx 14 for the old llvmlite. SciPy 1.7.0
-    //         and numba 0.53.1, as tested.
-    // - 3.12: NumPy 1.26 (the last NumPy 1), from v2.0.3; SciPy 1.13 and
-    //         numba 0.60 of that time, as tested (pinned, else conda takes
-    //         the latest that still support NumPy 1.26).
-    // - 3.14: Latest versions, from v2.3.2 (NumPy 2).
+    // - 3.12: NumPy 1.26 (the last NumPy 1), v2.0.3 - main; SciPy 1.13 and
+    //         numba 0.60, as tested.
+    // - 3.14: Versions of December 2026, from v2.3.2 (NumPy 2); but numba
+    //         0.67: 0.68.0/1 have a fastmath leak (numba/numba#11001), with
+    //         which empymod up to v2.6.0 returns NaN's (v2.6.1 and v2.6.2 only
+    //         if other fastmath code was compiled before), and its speed
+    //         depends on the order in which its functions are compiled.
     //
     // Dependencies are listed explicitly, as the project is installed with
-    // `--no-deps`.
-    "pythons": ["3.8", "3.12", "3.14", ],
+    // `--no-deps`; libdlf is a dependency from v2.3.0.
+    "pythons": ["3.12", "3.14", ],
     "matrix": {
         "req": {
-            "numpy": ["1.17", "1.26", ""],
-            "scipy": ["1.7.0", "1.13", ""],
-            "numba": ["0.53.1", "0.60", ""],
-            "libdlf": "",
-            "scooby": "",
-            "numexpr": ["", null],
-            "libcxx": ["14", null],
+            "numpy": ["1.26.4", "2.5.5"],
+            "scipy": ["1.13.1", "1.18.1"],
+            "numba": ["0.60.0", "0.67.0"],
+            "libdlf": "0.3.0",
+            "scooby": "0.12.1",
+            // asv_runner (installed by asv into each environment) pinned:
+            // its timing changed in 0.3 (with a `setup`, number = 1 and
+            // setup before every call, asv#966); results of environments
+            // with different versions would not be comparable.
+            "pip+asv_runner": "==0.3.2",
         },
-        "env": {
-            "CONDA_SUBDIR": ["osx-64", null],
+        // One thread for the numerical libraries, independent of the shell
+        // that starts asv.
+        "env_nobuild": {
+            "OMP_NUM_THREADS": "1",
+            "OPENBLAS_NUM_THREADS": "1",
+            "MKL_NUM_THREADS": "1",
         },
     },
     "exclude": [
-        // NumPy, SciPy, and numba per Python version.
-        {"python": "3.8", "req": {"numpy": "(?!1\\.17$).*"}},
-        {"python": "3.12", "req": {"numpy": "(?!1\\.26$).*"}},
-        {"python": "3.14", "req": {"numpy": ".+"}},
-        {"python": "3.8", "req": {"scipy": "(?!1\\.7\\.0$).*"}},
-        {"python": "3.12", "req": {"scipy": "(?!1\\.13$).*"}},
-        {"python": "3.14", "req": {"scipy": ".+"}},
-        {"python": "3.8", "req": {"numba": "(?!0\\.53\\.1$).*"}},
-        {"python": "3.12", "req": {"numba": "(?!0\\.60$).*"}},
-        {"python": "3.14", "req": {"numba": ".+"}},
-        // numexpr and libcxx only for 3.8.
-        {"python": "3.8", "req": {"numexpr": null}},
-        {"python": "3.8", "req": {"libcxx": null}},
-        {"python": "(?!3\\.8$).*", "req": {"numexpr": ".*"}},
-        {"python": "(?!3\\.8$).*", "req": {"libcxx": ".*"}},
-        // osx-64 only for 3.8 on macOS.
-        {"sys_platform": "darwin", "python": "3.8",
-         "env": {"CONDA_SUBDIR": null}},
-        {"sys_platform": "(?!darwin$).*", "env": {"CONDA_SUBDIR": ".*"}},
-        {"python": "(?!3\\.8$).*", "env": {"CONDA_SUBDIR": ".*"}},
+        // Versions per Python version (all pinned, so that a new or
+        // recreated environment, e.g. on another machine, has the same
+        // packages; update on purpose, then all commits of that
+        // environment need to be run again).
+        {"python": "3.12", "req": {"numpy": "(?!1\\.26\\.4$).*"}},
+        {"python": "3.14", "req": {"numpy": "(?!2\\.5\\.5$).*"}},
+        {"python": "3.12", "req": {"scipy": "(?!1\\.13\\.1$).*"}},
+        {"python": "3.14", "req": {"scipy": "(?!1\\.18\\.1$).*"}},
+        {"python": "3.12", "req": {"numba": "(?!0\\.60\\.0$).*"}},
+        {"python": "3.14", "req": {"numba": "(?!0\\.67\\.0$).*"}},
     ],
 
     // Directory to store raw benchmark results.

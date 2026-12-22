@@ -1,46 +1,63 @@
 # Benchmarks for empymod using airspeed velocity
 
-[![asv](https://img.shields.io/badge/benchmark-asv-blue.svg?style=flat)](https://emsig.xyz/empymod-asv)
+[![asv](https://img.shields.io/badge/benchmarked%20by-asv-blue.svg?style=flat)](https://emsig.xyz/empymod-asv)
 
-Currently there are benchmarks for:
+The benchmarks cover the computationally expensive parts of empymod, from
+v2.0.3 onwards, in run time and memory:
 
-   - `kernel`: `wavenumber`, `greenfct`, `reflections`, `fields`;
-   - `transform`: `fht`, `hqwe`, `hquad`, `ffht`, `fqwe`, `fftlog`, `fft`,
-     `dlf`;
-   - `model`: `bipole`, `dipole`, `analytical`.
+| Module         | Benchmarks                                                |
+|----------------|-----------------------------------------------------------|
+| `kernel.py`    | `wavenumber` (source and receiver in the same layer, above, below, far apart, both in the air; TM or TE only; 50 layers; overhead), `reflections`, `fields`; `fullspace`, `halfspace` |
+| `transform.py` | DLF (standard, lagged, splined) without the kernel; Hankel QWE and QUAD; Fourier transforms (DLF, QWE, FFTLog, FFT) |
+| `utils.py`     | input checks; import time                                 |
+| `model.py`     | `dipole` and `bipole` as called by users: small calls (overhead), magnetic receiver with anisotropy, induced polarisation, many depths, finite bipoles, long wire, TEM loop, survey with 10,000 offsets; inversion-like calls (20 layers, 15 frequencies or times, 50 offsets), standard and lagged DLF; `analytical` |
+| `memory.py`    | memory of the work (tracemalloc peak) of the inversion-like calls, the survey, and `analytical` |
 
-The benchmarks are not very extensive, but sufficiently enough to catch any
-serious regression. The results have to be interpreted carefully, taking the
-whole modelling chain into account (calculation as well as Hankel- and Fourier
-transforms and interpolation, if applicable). An improvement or a regression in
-one of the functions does not necessarily mean an improvement or a regression
-in the overall calculation (specifically true for the functions in
-`transform`).
+How it is measured:
 
-The benchmarks run for all commits of empymod, back to the first one; they
-adapt to the API of each version, and benchmarks of features that did not
-exist yet are skipped. Old versions of empymod do not run with new NumPy
-versions, so there are three environments (see `asv.conf.json`):
+- All inputs are deterministic, and each benchmark does the same work in every
+  version; the few differences between versions are handled with feature checks
+  in `benchmarks/_common.py`. `check_waveform` is skipped before v2.6.0.
+- The time of the kernel is linear in frequencies x offsets x wavenumbers x
+  layers, so it is benchmarked for one size.
+- The inputs come from `setup_cache`, and there is no `setup`: with a `setup`,
+  asv_runner (0.3.2, pinned) times only one call per sample, which is too
+  noisy for calls of microseconds. For the same reason `_common.py` runs a
+  small kernel call at the start of each process: if the first timed call is
+  slow (loading the compiled kernel), asv would also stay at one call.
+- Memory is the peak of the allocations of the work (tracemalloc; NumPy
+  arrays, also those allocated inside numba functions), not the peak memory of
+  the process, which is dominated by the imports.
+- `SUITE_VERSION` in `benchmarks/_common.py` is the `version` of every
+  benchmark: asv otherwise identifies a benchmark by its own code only, not
+  by the inputs built in `_common.py`. With it set, asv also ignores edits
+  of the benchmarks' own code: bump it for any change of a benchmark or of
+  its inputs; asv then hides the old results until the commits are run
+  again. To change a single benchmark later, give only its class a new
+  `version`; new benchmarks need no change of the version.
+- The benchmarks measure run time and memory; accuracy is tested in empymod
+  itself.
+- Not covered: `gradient` (needs empygrad), a waveform through `dipole` or
+  `bipole` (only its check), `loop='off'`, step responses of the half-space,
+  compilation time of numba, filter design (`fdesign`), `tmtemod`, file I/O.
 
-| Python | NumPy  | Commits            | Note                               |
-|--------|--------|--------------------|------------------------------------|
-| 3.8    | 1.17   | first – v2.2.2     | macOS: osx-64, runs with Rosetta   |
-| 3.12   | 1.26   | v2.0.3 – main      |                                    |
-| 3.14   | latest | v2.3.2 – main      |                                    |
+Before improving the speed or memory of a function, write a benchmark for it.
 
-The overlaps allow to compare the environments. Each environment is a
-separate series in the graphs. No benchmarks are carried out for `numexpr`
-(installed in the 3.8 environment, as it was required by the first versions),
-as `numexpr` really only helps if `empymod` is run in parallel; benchmarks are
-run single-threaded, so there is not much difference between `opt=None` and
-`opt='parallel'`.
+The first suite (from the first commit) is in the tag `suite-v1`, its results
+in `empymod-bench` (`suite-v1/`). Its graphs are no longer on the website: to
+see them, check out the tag, set `results_dir` to `../empymod-bench/suite-v1`,
+and run `asv publish` and `asv preview`.
 
-Some commits fail in parts, because the code itself failed at that commit:
-the lagged Fourier DLF for a single time until 43f58d2 (Dec 2016), `bipole`
-from its start (200e376) until the fix 9e24a72 (Jan 2017), `analytical`
-(`dhs`, `dfs`) with several offsets and frequencies from its start (599a740)
-until 7f989a9 (Fixes #2; Jul 2017), and the import at 8fb50c6 and e07f93d
-(Jun 2018; numexpr info).
+Old versions of empymod do not run with NumPy 2, so there are two
+environments (see `asv.conf.json`):
+
+| Python | NumPy  | SciPy  | numba  | Commits       |
+|--------|--------|--------|--------|---------------|
+| 3.12   | 1.26.4 | 1.13.1 | 0.60.0 | v2.0.3 – main |
+| 3.14   | 2.5.5  | 1.18.1 | 0.67.0 | v2.3.2 – main |
+
+The overlap allows to compare the environments. Each environment is a
+separate series in the graphs.
 
 ## Setup
 
@@ -52,40 +69,36 @@ until 7f989a9 (Fixes #2; Jul 2017), and the import at 8fb50c6 and e07f93d
   requirements of each commit from PyPI.
 - `asv machine --yes` once per machine. Each machine is a separate series in
   the graphs; timings are only comparable within a machine.
-- The newest environment takes the latest versions when it is created; on
-  another machine (or later) these differ. The older environments are
-  pinned to the tested versions.
-- macOS: the 3.8 environment is osx-64 and needs Rosetta
-  (`softwareupdate --install-rosetta`); its timings are emulated.
-- Tested on macOS (arm64) only. On Linux, the 3.8 environment is native
-  (linux-64, no `CONDA_SUBDIR`); `libcxx` 14 is then probably not needed.
-  Windows is not tested.
+- The direct dependencies are pinned (`asv.conf.json`), so an environment
+  created on another machine or later has the same versions of them (not of
+  indirect ones, such as BLAS). Update them on purpose; then run all commits
+  of that environment again.
+- Tested on macOS (arm64); meant to run on Linux (x86_64) as well. Windows
+  is not tested.
 
 ## Running
 
-asv runs the first-parent commits of `main`:
+asv runs the first-parent commits of `main`. Leave the machine alone while it
+runs, other load changes the timings by 10-20 %:
 
 ```
-export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-asv run -E conda:3.8 v2.2.2          # first commit - v2.2.2
-asv run -E conda:3.12 v2.0.2..main   # v2.0.3 - main
-asv run -E conda:3.14 v2.3.1..main   # v2.3.2 - main
+asv run --interleave-rounds -E conda:3.12 v2.0.3~1..main  # v2.0.3 - main
+asv run --interleave-rounds -E conda:3.14 v2.3.2~1..main  # v2.3.2 - main
 asv publish
 asv gh-pages
 ```
 
-For new commits later, add `--skip-existing-commits` to the last two runs.
+A commit takes about 1.5 minutes (Apple silicon, including the installation).
+With `--interleave-rounds`, asv runs the two rounds of a commit at different
+times, so that a slow phase of the machine does not affect both.
+
+For new commits later, add `--skip-existing` (not `--skip-existing-commits`,
+which skips a commit as soon as one of the environments has results).
+`asv.conf.json` sets the threading variables to 1 in the benchmark
+environments, as outlined in the
+[asv-docs](https://asv.readthedocs.io/en/stable/tuning.html#library-settings).
 The results are written to `../empymod-bench/results` (commit and push them
 there); `asv gh-pages` pushes the html to the `gh-pages` branch of this repo.
-
-In theory `asv` does not know about threading, everything is run with a single
-thread. However, there are cases where `OpenMP/OpenBLAS/MKL` might try some
-"smart" threading. On my machine, three benchmarks immediately send the CPU
-usage to 100%. However, instead of speeding things up this attempt of using
-several threads slows things down. Ensure `asv` is only using one thread on
-your machine (see `asv`-issue
-[#671](https://github.com/airspeed-velocity/asv/issues/671)); hence the
-`export` above.
 
 The results which are shown on
 [emsig.xyz/empymod-asv](https://emsig.xyz/empymod-asv) are stored in the

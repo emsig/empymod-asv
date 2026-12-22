@@ -1,141 +1,110 @@
+"""Benchmarks for empymod.kernel: wavenumber-domain kernels, closed forms.
+
+The run time is linear in frequencies x offsets x wavenumbers x layers, so one
+size is enough: 5 frequencies, 10 offsets, 201 wavenumbers, 5 layers. All
+inputs come from `setup_cache` and there is no `setup`: with a `setup`,
+asv_runner (0.3.2) times only one call per sample (asv#966).
+"""
 import numpy as np
-from empymod import kernel, filters
-from scipy.constants import mu_0       # Magn. permeability of free space [H/m]
-from scipy.constants import epsilon_0  # Elec. permittivity of free space [F/m]
 
-try:
-    from empymod.transform import hankel_dlf  # noqa
-    VERSION2 = True
-except ImportError:
-    VERSION2 = False
+from empymod import kernel
+
+from ._common import (
+    EPS0,
+    MU0,
+    SUITE_VERSION,
+    frequencies,
+    offsets,
+    wavenumber_input,
+)
+
+# Layers of source and receiver; they decide which parts of the kernels run.
+LAYERS = {
+    'same': {'lsrc': 1, 'lrec': 1},
+    'above': {'lsrc': 2, 'lrec': 1},  # receiver above source
+    'below': {'lsrc': 1, 'lrec': 2},  # receiver below source
+    'apart': {'lsrc': 0, 'lrec': 4},  # first and last layer
+    'air': {'lsrc': 0, 'lrec': 0},    # both in the first layer (land)
+}
+
+WAVENUMBER = {
+    **LAYERS,
+    'TM': {'ab': 33},           # only TM
+    'TE': {'ab': 16},           # only TE
+    '50-layers': {'nlay': 50, 'lsrc': 1, 'lrec': 25},
+    '1x1': {'nfreq': 1, 'noff': 1},  # 1 frequency, 1 offset: overhead
+}
 
 
-class Kernel:
-    """Timing for empymod.kernel functions.
-
-    Timing checks for:
-
-       - kernel.wavenumber
-       - kernel.greenfct
-       - kernel.reflections
-       - kernel.fields
-
-    Really the core of empymod. We check it for a small and a big example:
-
-       - Small: 5 layers, 1 offset, 1 frequency, 1 wavenumber
-       - Big: 5 layers, 100 offsets, 100 frequencies, 201 wavenumbers
-
-    In the small case Gamma has size 5, in the big example 10'050'000.
-
-    We don't check the other functions here. ``angle_factor`` is a rather small
-    function, and ``fullspace`` and ``halfspace`` we check with
-    ``model.analytical``.
-
-    """
-    # Parameters to loop over
-    params = [['Small', 'Big'], ]
-    param_names = ['size']
+class Wavenumber:
+    """`wavenumber`; includes `greenfct`, `reflections`, and `fields`."""
+    version = SUITE_VERSION
+    params = list(WAVENUMBER)
+    param_names = ['case']
 
     def setup_cache(self):
-        """setup_cache is not parametrized, so we do it manually. """
+        return {k: tuple(wavenumber_input(**{'nfreq': 5, 'noff': 10, **v})
+                         .values()) for k, v in WAVENUMBER.items()}
 
-        data = {}
-        for size in self.params[0]:
-            data[size] = {}
+    def time_wavenumber(self, c, case):
+        kernel.wavenumber(*c[case])
 
-            if size == 'Small':
-                freq = np.array([1])
-                off = np.array([500.])
-                base = np.array([1])
-            else:
-                freq = np.logspace(-2, 2, 100)
-                off = np.arange(1, 101)*200.
-                if hasattr(filters, 'Hankel'):  # v2.3 on (libdlf)
-                    base = filters.Hankel().key_201_2009.base
-                else:
-                    base = filters.key_201_2009().base
 
-            # Define survey
-            lsrc = 1
-            lrec = 1
-            ab = 11
-            msrc = False
-            mrec = False
+class ReflectionsFields:
+    """`reflections` and `fields` (TM) on their own."""
+    version = SUITE_VERSION
+    params = ['same', 'apart']
+    param_names = ['case']
 
-            if VERSION2:
-                zsrc = 250.
-                zrec = 300.
-            else:
-                zsrc = np.array([250.])  # Not sure if this distinction
-                zrec = np.array([300.])  # is actually needed
-                use_ne_eval = False
+    def setup_cache(self):
+        out = {}
+        for case in self.params:
+            i = wavenumber_input(5, 10, **LAYERS[case])
+            Gam = np.sqrt(i['lambd'][None, :, None, :]**2 +
+                          (i['zetaH']*i['etaH'])[:, None, :, None])
+            refl = (i['depth'], i['etaH'], Gam, i['lrec'], i['lsrc'])
+            Rp, Rm = kernel.reflections(*refl)
+            fields = (i['depth'], Rp, Rm, Gam, i['lrec'], i['lsrc'],
+                      i['zsrc'], i['ab'], True)
+            out[case] = refl, fields
+        return out
 
-            # Define model
-            depth = np.array([-np.inf, 0, 300, 2000, 2100])
-            res = np.array([2e14, .3, 1, 50, 1])
-            aniso = np.ones(res.shape)
-            epermH = np.ones(res.shape)
-            epermV = np.ones(res.shape)
-            mpermH = np.ones(res.shape)
-            mpermV = np.ones(res.shape)
+    def time_reflections(self, c, case):
+        kernel.reflections(*c[case][0])
 
-            # Other parameters
-            xdirect = False
-            TM = True
+    def time_fields(self, c, case):
+        kernel.fields(*c[case][1])
 
-            # Compute eta, zeta, wavenumber, Gamma
-            etaH = 1/res + np.outer(2j*np.pi*freq, epermH*epsilon_0)
-            etaV = 1/(res*aniso*aniso) + np.outer(2j*np.pi*freq,
-                                                  epermV*epsilon_0)
-            zetaH = np.outer(2j*np.pi*freq, mpermH*mu_0)
-            zetaV = np.outer(2j*np.pi*freq, mpermV*mu_0)
-            lambd = base/off[:, None]
-            Gam = np.sqrt((etaH/etaV)[:, None, :, None] *
-                          (lambd*lambd)[None, :, None, :] +
-                          (zetaH*etaH)[:, None, :, None])
 
-            # Collect input for kernel.greenfct()
-            green_wave = {'zsrc': zsrc, 'zrec': zrec, 'lsrc': lsrc, 'lrec':
-                          lrec, 'depth': depth, 'etaH': etaH, 'etaV': etaV,
-                          'zetaH': zetaH, 'zetaV': zetaV, 'lambd': lambd, 'ab':
-                          ab, 'xdirect': xdirect, 'msrc': msrc, 'mrec': mrec}
+class ClosedForm:
+    """Full-space and half-space solutions, 100 offsets.
 
-            # Collect input for kernel.reflections()
-            reflections = {'depth': depth, 'e_zH': etaH, 'Gam': Gam, 'lrec':
-                           lrec, 'lsrc': lsrc}
+    `fullspace` and `halfspace` in the frequency domain for 20 frequencies;
+    `halfspace` in the time domain for 20 times.
+    """
+    version = SUITE_VERSION
 
-            if not VERSION2:
-                green_wave['use_ne_eval'] = use_ne_eval
-                reflections['use_ne_eval'] = use_ne_eval
+    def setup_cache(self):
+        off = offsets(100)
+        ang = np.linspace(0, 1, 100)
+        iw = 2j*np.pi*frequencies(20)
+        eta = 1/3 + iw*EPS0
+        zeta = iw*MU0
+        real = np.full((1, 1), 1/3)
+        times = np.logspace(-1, 1, 20)[:, None]
+        return {
+            'fullspace': (off, ang, 900., 950., eta, eta, zeta, zeta, 11,
+                          False, False),
+            'frequency': (off, ang, 100., 150., real, real, iw[:, None], 11,
+                          None),
+            'time': (off, ang, 100., 150., real, real, times, 11, 0),
+        }
 
-            # Compute plus/minus reflection coefficients
-            Rp, Rm = kernel.reflections(**reflections)
+    def time_fullspace(self, c):
+        kernel.fullspace(*c['fullspace'])
 
-            # Collect input for kernel.fields()
-            fields = {'depth': depth, 'Gam': Gam, 'lrec': lrec, 'lsrc': lsrc,
-                      'Rp': Rp, 'Rm': Rm, 'zsrc': zsrc, 'ab': ab, 'TM': TM}
-            if not VERSION2:
-                fields['use_ne_eval'] = use_ne_eval
+    def time_halfspace_frequency(self, c):
+        kernel.halfspace(*c['frequency'])
 
-            # Add to dict.
-            data[size]['green_wave'] = green_wave
-            data[size]['reflections'] = reflections
-            data[size]['fields'] = fields
-
-        return data
-
-    # kernel.wavenumber()
-    def time_wavenumber(self, data, size):
-        kernel.wavenumber(**data[size]['green_wave'])
-
-    # kernel.greenfct()
-    def time_greenfct(self, data, size):
-        kernel.greenfct(**data[size]['green_wave'])
-
-    # kernel.reflections()
-    def time_reflections(self, data, size):
-        kernel.reflections(**data[size]['reflections'])
-
-    # kernel.fields()
-    def time_fields(self, data, size):
-        kernel.fields(**data[size]['fields'])
+    def time_halfspace_time(self, c):
+        kernel.halfspace(*c['time'])
