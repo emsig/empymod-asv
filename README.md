@@ -2,6 +2,11 @@
 
 [![asv](https://img.shields.io/badge/benchmark-asv-blue.svg?style=flat)](https://emsig.xyz/empymod-asv)
 
+**This is the first suite (tag `suite-v1`), replaced in December 2026 by a new
+one on `main`.** See the comparison at the end. Its results are in
+`empymod-bench/suite-v1`; to see them, set `results_dir` in `asv.conf.json` to
+`../empymod-bench/suite-v1`, and run `asv publish` and `asv preview`.
+
 Currently there are benchmarks for:
 
    - `kernel`: `wavenumber`, `greenfct`, `reflections`, `fields`;
@@ -90,3 +95,27 @@ your machine (see `asv`-issue
 The results which are shown on
 [emsig.xyz/empymod-asv](https://emsig.xyz/empymod-asv) are stored in the
 [github.com/emsig/empymod-bench](https://github.com/emsig/empymod-bench)-repo.
+
+## Comparison with the new suite
+
+The new suite starts at v2.0.3 (this one at the first commit) and has 56
+benchmarks (this one 53). A few benchmarks of this suite timed fast functions
+with only one call per sample, which is noisy; the new one avoids it.
+
+| Part                      | This suite (v1)                              | New suite (v2)                              |
+|---------------------------|----------------------------------------------|---------------------------------------------|
+| Environments              | Python 3.8, 3.12, 3.14                       | Python 3.12, 3.14; all direct dependencies pinned |
+| `wavenumber`              | 1 x 1 x 1 and 100 x 100 x 201 (frequencies x offsets x wavenumbers); source and receiver in the same layer | 5 x 10 x 201; same layer, above, below, far apart, both in the air; TM only, TE only; 50 layers; 1 x 1 x 201 |
+| `greenfct`                | separate                                     | within `wavenumber`                         |
+| `reflections`, `fields`   | small and big, same layer                    | one size, same layer and far apart          |
+| Full-space, half-space    | through `analytical` (`fs`, `dhs`, `dfs`)    | kernel functions, half-space in frequency and time; `analytical` (`dhs`) |
+| Hankel DLF with kernel    | standard, lagged, splined; 2 sizes           | through `dipole` and `bipole` (standard, lagged) |
+| `dlf` alone               | standard, lagged, splined; 2 sizes           | standard, lagged (same or varying angles), splined |
+| Hankel QWE                | standard and splined; 2 sizes                | standard, 5 offsets, converged              |
+| Hankel QUAD               | 2 sizes                                      | 1 offset, converged to the right result     |
+| Fourier transforms        | DLF (3 methods), QWE, FFTLog, FFT; 1 and 11 times | the same, 21 times                     |
+| `dipole`                  | 5 layers, frequency and time, `loop` None, `freq`, `off` | 1 frequency and offset; inversion-like calls (20 layers, 15 frequencies or times, 50 offsets), marine and land, standard and lagged; survey with 10,000 offsets |
+| `dipole`, special cases   | `ab` 12, 16, 42; land; anisotropy; permittivity and permeability; high frequencies | magnetic receiver with anisotropy, permittivity and permeability; induced polarisation |
+| `bipole`                  | finite (2 sources, 2 receivers); rotated, time domain | 1 frequency and offset; 10 x 10 depths; finite; long wire; TEM loop |
+| Input checks, import time | -                                            | yes                                         |
+| Memory                    | -                                            | 7 cases (peak of the allocations)           |
