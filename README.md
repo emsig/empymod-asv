@@ -44,9 +44,8 @@ How it is measured:
 Before improving the speed or memory of a function, write a benchmark for it.
 
 The first suite (from the first commit) is in the tag `suite-v1`, its results
-in `empymod-bench` (`suite-v1/`). Its graphs are no longer on the website: to
-see them, check out the tag, set `results_dir` to `../empymod-bench/suite-v1`,
-and run `asv publish` and `asv preview`.
+in `empymod-bench` (`suite-v1/`), and its graphs on
+[emsig.xyz/empymod-bench](https://emsig.xyz/empymod-bench).
 
 Old versions of empymod do not run with NumPy 2, so there are two
 environments (see `asv.conf.json`):
@@ -90,7 +89,8 @@ asv gh-pages
 
 A commit takes about 1.5 minutes (Apple silicon, including the installation).
 With `--interleave-rounds`, asv runs the two rounds of a commit at different
-times, so that a slow phase of the machine does not affect both.
+times, so that a slow phase of the machine does not affect both. Still, repeat
+a commit that stands out before believing it.
 
 For new commits later, add `--skip-existing` (not `--skip-existing-commits`,
 which skips a commit as soon as one of the environments has results).
@@ -102,4 +102,5 @@ there); `asv gh-pages` pushes the html to the `gh-pages` branch of this repo.
 
 The results which are shown on
 [emsig.xyz/empymod-asv](https://emsig.xyz/empymod-asv) are stored in the
-[github.com/emsig/empymod-bench](https://github.com/emsig/empymod-bench)-repo.
+[github.com/emsig/empymod-bench](https://github.com/emsig/empymod-bench)-repo;
+its README summarises them.
